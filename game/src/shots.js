@@ -1,51 +1,48 @@
-// The screenshot scenes behind ?shot=start|play|goal|end. Each one plays the real rules forward
-// from a fresh world in demo mode (both teams AI-steered, no human control), so the frame is
-// what a real match looks like and the same seed always gives the same frame: start is the
-// title over the kickoff formation, play is a mid-match moment, goal freezes the celebration
-// just after a goal goes in, and end plays the match out to the full-time screen.
-import { STEP } from './config.js';
-import { EVENT_FULLTIME, EVENT_GOAL_CPU, EVENT_GOAL_YOU, PHASE_FULLTIME } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// Neon Strikers — stages each screenshot scene by simulating the real
+// world forward from a seed. No scene is posed by hand: the title shows
+// the kickoff formation, play is 47 simulated seconds in, goal freezes
+// the celebration a beat after a goal, and end plays the match out.
 
-const DEMO = { active: false };
-const PLAY_SECONDS = 47;
-const GOAL_LIMIT_SECONDS = 240;
-const END_LIMIT_SECONDS = 420;
+import { createWorld, stepWorld, IDLE_INPUT } from './world.js';
+import { STEPS_PER_SECOND } from './config.js';
 
-function sim(world, seconds) {
-  let events = 0;
-  const steps = Math.round(seconds / STEP);
-  for (let i = 0; i < steps; i += 1) events |= world.step(STEP, DEMO);
-  return events;
+function simulate(world, seconds) {
+  const steps = Math.round(seconds * STEPS_PER_SECOND);
+  for (let i = 0; i < steps; i++) stepWorld(world, IDLE_INPUT);
 }
 
-/**
- * Set `world` to the named scene and return the screen to draw over it.
- */
-export function stageShot(name, world) {
-  world.reset();
-  if (name === 'play') {
-    sim(world, PLAY_SECONDS);
-    return { screen: SCREEN_PLAY };
+export function stageShot(scene, seed = 1) {
+  const world = createWorld(seed, { demo: true });
+  if (scene === 'start') {
+    world.phase = 'title';
+    world.phaseT = 0;
+    return world;
   }
-  if (name === 'goal') {
-    let events = 0;
-    const limit = Math.round(GOAL_LIMIT_SECONDS / STEP);
-    for (let i = 0; i < limit; i += 1) {
-      events = world.step(STEP, DEMO);
-      if (events & (EVENT_GOAL_YOU | EVENT_GOAL_CPU)) break;
+  // A fresh world waits on the title screen; the match only runs once
+  // somebody kicks off, so start the clock here before simulating.
+  world.phase = 'kickoff';
+  world.phaseT = 0;
+  if (scene === 'play') {
+    simulate(world, 47);
+    return world;
+  }
+  if (scene === 'goal') {
+    let waited = 0;
+    while (world.phase !== 'goal' && waited < 240) {
+      stepWorld(world, IDLE_INPUT);
+      waited += 1 / STEPS_PER_SECOND;
     }
-    // A beat into the celebration, with the ball in the net and the scorer's name up.
-    sim(world, 0.4);
-    return { screen: SCREEN_PLAY };
+    // A beat into the celebration, ball in the net, scorer's name up.
+    simulate(world, 0.5);
+    return world;
   }
-  if (name === 'end') {
-    const limit = Math.round(END_LIMIT_SECONDS / STEP);
-    for (let i = 0; i < limit; i += 1) {
-      const events = world.step(STEP, DEMO);
-      if ((events & EVENT_FULLTIME) || world.state.phase === PHASE_FULLTIME) break;
+  if (scene === 'end') {
+    let waited = 0;
+    while (world.phase !== 'fulltime' && waited < 420) {
+      stepWorld(world, IDLE_INPUT);
+      waited += 1 / STEPS_PER_SECOND;
     }
-    return { screen: SCREEN_OVER };
+    return world;
   }
-  return { screen: SCREEN_TITLE };
+  return world;
 }

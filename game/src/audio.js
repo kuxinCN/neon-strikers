@@ -1,43 +1,59 @@
-// Tiny WebAudio bleeps, synthesised in code (no audio files): a kick thump, the referee's
-// whistle and a rising goal cheer. Everything is guarded: with no AudioContext, or before the
-// first user gesture unlocks one, the game is simply silent.
-let ctx = null;
+// Neon Strikers — every sound is synthesised with WebAudio. No audio
+// files, no network. In Node (no window) every call is a silent no-op.
 
-function ac() {
-  if (ctx) return ctx;
-  try {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-  } catch {
-    ctx = null;
-  }
-  return ctx;
-}
+export function createAudio() {
+  let ctx = null;
+  const ensure = () => {
+    if (typeof window === 'undefined') return null;
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        ctx = new AC();
+      }
+      if (ctx.state === 'suspended') void ctx.resume();
+      return ctx;
+    } catch {
+      return null;
+    }
+  };
 
-function tone(freq, t0, dur, type, gain) {
-  const a = ac();
-  if (!a) return;
-  const osc = a.createOscillator();
-  const g = a.createGain();
-  osc.type = type;
-  osc.frequency.value = freq;
-  g.gain.setValueAtTime(gain, a.currentTime + t0);
-  g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + t0 + dur);
-  osc.connect(g).connect(a.destination);
-  osc.start(a.currentTime + t0);
-  osc.stop(a.currentTime + t0 + dur + 0.02);
-}
+  const tone = (freq, dur, type, gain, slideTo = null, delay = 0) => {
+    const ac = ensure();
+    if (!ac) return;
+    try {
+      const t0 = ac.currentTime + delay;
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(g);
+      g.connect(ac.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.05);
+    } catch {
+      // Sound is garnish; a failure must never stop the match.
+    }
+  };
 
-export function sfxKick() {
-  tone(120, 0, 0.09, 'sine', 0.16);
-}
-
-export function sfxWhistle(times = 1) {
-  for (let i = 0; i < times; i += 1) tone(2350, i * 0.22, 0.16, 'square', 0.05);
-}
-
-export function sfxGoal() {
-  tone(523, 0, 0.14, 'triangle', 0.14);
-  tone(659, 0.12, 0.14, 'triangle', 0.14);
-  tone(784, 0.24, 0.22, 'triangle', 0.16);
-  tone(1046, 0.38, 0.34, 'triangle', 0.16);
+  return {
+    // A low thump for a kick: sine dropping from 130 Hz to 45 Hz.
+    kick(power = 1) {
+      tone(130, 0.14, 'sine', 0.5 * power, 45);
+    },
+    // The referee's whistle: two short blasts of a bright square wave.
+    whistle(long = false) {
+      tone(2350, 0.16, 'square', 0.12);
+      tone(2350, long ? 0.5 : 0.16, 'square', 0.12, null, 0.22);
+    },
+    // A goal chime: a rising four-note arpeggio.
+    goal() {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((f, i) => tone(f, 0.34, 'triangle', 0.22, null, i * 0.09));
+    },
+  };
 }

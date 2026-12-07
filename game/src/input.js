@@ -1,86 +1,101 @@
-// Keyboard and pointer input. Held keys give a steering direction and the sprint flag; one-shot
-// presses (shoot, pass, switch, pause, confirm) are queued as bit flags and taken once by the
-// loop, so a press between two frames is never lost and never counted twice. On touch screens a
-// drag steers the player, a quick tap shoots and a two-finger tap passes.
-export const ACTION_SHOOT = 1;
-export const ACTION_PASS = 2;
-export const ACTION_SWITCH = 4;
-export const ACTION_PAUSE = 8;
-export const ACTION_CONFIRM = 16;
-
-const KEY_ACTIONS = {
-  Space: ACTION_SHOOT,
-  KeyK: ACTION_SHOOT,
-  KeyX: ACTION_PASS,
-  KeyJ: ACTION_PASS,
-  KeyC: ACTION_SWITCH,
-  KeyL: ACTION_SWITCH,
-  KeyP: ACTION_PAUSE,
-  Escape: ACTION_PAUSE,
-  Enter: ACTION_CONFIRM,
-};
+// Neon Strikers — keyboard and touch, reduced to one frame of intent.
+// Edges (shoot, pass, switch, pause) fire once per press; the game loop
+// consumes them by calling read() once per step.
 
 export function createInput(canvas) {
-  const held = new Set();
-  let queued = 0;
+  const stub = {
+    read: () => ({ mx: 0, my: 0, sprint: false, shoot: false, pass: false, switchPlayer: false, pause: false, anyKey: false }),
+  };
+  if (typeof window === 'undefined' || !canvas) return stub;
+
+  const keys = new Set();
+  const edges = { shoot: false, pass: false, switchPlayer: false, pause: false, anyKey: false };
   let drag = null;
 
-  window.addEventListener('keydown', (e) => {
-    if (KEY_ACTIONS[e.code] !== undefined) {
-      if (!e.repeat) queued |= KEY_ACTIONS[e.code];
-      e.preventDefault();
-    }
-    held.add(e.code);
-  });
-  window.addEventListener('keyup', (e) => held.delete(e.code));
-  window.addEventListener('blur', () => held.clear());
+  const KEY_ACTIONS = {
+    ' ': 'shoot',
+    x: 'pass',
+    X: 'pass',
+    c: 'switchPlayer',
+    C: 'switchPlayer',
+    p: 'pause',
+    P: 'pause',
+  };
 
-  canvas.addEventListener('pointerdown', (e) => {
-    queued |= ACTION_CONFIRM;
-    if (e.isPrimary === false) { queued |= ACTION_PASS; return; }
-    drag = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
-    canvas.setPointerCapture(e.pointerId);
+  window.addEventListener('keydown', (e) => {
+    if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault();
+    edges.anyKey = true;
+    if (!e.repeat) {
+      const action = KEY_ACTIONS[e.key];
+      if (action) edges[action] = true;
+    }
+    keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key);
   });
-  canvas.addEventListener('pointermove', (e) => {
+  window.addEventListener('keyup', (e) => {
+    keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+  });
+  window.addEventListener('blur', () => keys.clear());
+
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    edges.anyKey = true;
+    if (e.touches.length === 2) {
+      edges.pass = true;
+      drag = null;
+      return;
+    }
+    const t = e.touches[0];
+    drag = { x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, moved: false, at: Date.now() };
+  }, { passive: false });
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
     if (!drag) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (Math.hypot(dx, dy) > 14) drag.moved = true;
-    drag.dx = dx; drag.dy = dy;
+    const t = e.touches[0];
+    drag.x = t.clientX;
+    drag.y = t.clientY;
+    if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) > 14) drag.moved = true;
+  }, { passive: false });
+  canvas.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    if (drag && !drag.moved && Date.now() - drag.at < 300) edges.shoot = true;
+    if (e.touches.length === 0) drag = null;
+  }, { passive: false });
+  canvas.addEventListener('mousedown', () => {
+    edges.anyKey = true;
   });
-  canvas.addEventListener('pointerup', (e) => {
-    if (drag && !drag.moved && performance.now() - drag.t < 260) queued |= ACTION_SHOOT;
-    if (e.isPrimary) drag = null;
-  });
-  canvas.addEventListener('pointercancel', () => { drag = null; });
 
   return {
-    /** The current control object for world.step(): direction, sprint and one-shot flags. */
-    control() {
-      let x = 0;
-      let y = 0;
-      if (held.has('ArrowLeft') || held.has('KeyA')) x -= 1;
-      if (held.has('ArrowRight') || held.has('KeyD')) x += 1;
-      if (held.has('ArrowUp') || held.has('KeyW')) y -= 1;
-      if (held.has('ArrowDown') || held.has('KeyS')) y += 1;
+    read() {
+      let mx = 0;
+      let my = 0;
+      if (keys.has('a') || keys.has('ArrowLeft')) mx -= 1;
+      if (keys.has('d') || keys.has('ArrowRight')) mx += 1;
+      if (keys.has('w') || keys.has('ArrowUp')) my -= 1;
+      if (keys.has('s') || keys.has('ArrowDown')) my += 1;
       if (drag && drag.moved) {
-        const m = Math.hypot(drag.dx || 0, drag.dy || 0) || 1;
-        x = (drag.dx || 0) / m;
-        y = (drag.dy || 0) / m;
-      } else if (x !== 0 && y !== 0) {
-        x *= Math.SQRT1_2; y *= Math.SQRT1_2;
+        const dx = drag.x - drag.x0;
+        const dy = drag.y - drag.y0;
+        const len = Math.hypot(dx, dy);
+        if (len > 8) {
+          mx = dx / len;
+          my = dy / len;
+        }
       }
-      const actions = queued;
-      queued = 0;
-      return {
-        active: true,
-        move: { x, y },
-        sprint: held.has('ShiftLeft') || held.has('ShiftRight'),
-        shoot: (actions & ACTION_SHOOT) !== 0,
-        pass: (actions & ACTION_PASS) !== 0,
-        switch: (actions & ACTION_SWITCH) !== 0,
-        actions,
+      const out = {
+        mx, my,
+        sprint: keys.has('Shift') || keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        shoot: edges.shoot,
+        pass: edges.pass,
+        switchPlayer: edges.switchPlayer,
+        pause: edges.pause,
+        anyKey: edges.anyKey,
       };
+      edges.shoot = false;
+      edges.pass = false;
+      edges.switchPlayer = false;
+      edges.pause = false;
+      edges.anyKey = false;
+      return out;
     },
   };
 }

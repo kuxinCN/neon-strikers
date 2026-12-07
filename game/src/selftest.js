@@ -1,62 +1,74 @@
-// The self-test behind ?test=1: it plays two whole demo matches from the same seed inside the
-// real engine and checks that (a) both run to full time, (b) goals are scored, (c) the two runs
-// agree exactly (the engine is deterministic), and (d) a human-style control input drives the
-// steered player and can shoot. The verdict is written to window.__testResult and the page
-// title, so a headless browser can read it without any test framework.
-import { STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, PHASE_FULLTIME } from './world.js';
+// Neon Strikers — the engine's own check, runnable in a browser and in
+// Node. It plays whole demo matches inside the real engine and proves the
+// match ends, goals happen, replays agree exactly, and human input works.
+// The verdict is returned; main.js also writes it to window.__testResult
+// and the page title so a headless browser can read it with no framework.
 
-const DEMO = { active: false };
-const LIMIT = Math.round(420 / STEP);
+import { createWorld, stepWorld, serializeWorld, IDLE_INPUT } from './world.js';
+import { MATCH_SECONDS, STEPS_PER_SECOND } from './config.js';
 
-function playMatch(seed) {
-  const world = createWorld(createRandom(seed));
-  let goals = 0;
-  for (let i = 0; i < LIMIT; i += 1) {
-    world.step(STEP, DEMO);
-    if (world.state.phase === PHASE_FULLTIME) break;
+const MAX_STEPS = 420 * STEPS_PER_SECOND;
+
+function playDemo(seed) {
+  const world = createWorld(seed, { demo: true });
+  world.phase = 'kickoff';
+  let steps = 0;
+  while (world.phase !== 'fulltime' && steps < MAX_STEPS) {
+    stepWorld(world, IDLE_INPUT);
+    steps += 1;
   }
-  goals = world.state.score[0] + world.state.score[1];
-  const s = world.state;
-  const hash = [
-    s.score.join('-'), s.scorers.length,
-    Math.round(s.ball.x), Math.round(s.ball.y),
-    ...s.players.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`),
-  ].join('|');
-  return { phase: s.phase, goals, score: [...s.score], hash, result: s.result };
+  return { world, steps };
 }
 
-export function runSelfTest() {
+export function runSelfTest(seed = 1) {
   const checks = [];
-  const a = playMatch(7);
-  const b = playMatch(7);
-  checks.push(['match reaches full time', a.phase === PHASE_FULLTIME]);
-  checks.push(['goals are scored', a.goals >= 1]);
-  checks.push(['deterministic replay', a.hash === b.hash]);
+  const check = (name, ok, detail) => checks.push({ name, pass: !!ok, detail: String(detail ?? '') });
 
-  // Human control: steer right for a second from kickoff; the carrier must move and a shot
-  // input must release the ball.
-  const world = createWorld(createRandom(11));
-  for (let i = 0; i < 70; i += 1) world.step(STEP, DEMO); // through kickoff into play
-  world.state.ball.owner = 4; // hand the ball to the steered forward (YOU player index 4)
-  const carrier = world.state.players[world.state.ball.owner];
-  const startX = carrier ? carrier.x : 0;
-  const control = { active: true, move: { x: 1, y: 0 }, sprint: false, shoot: false, pass: false, switch: false, actions: 0 };
-  for (let i = 0; i < 30; i += 1) world.step(STEP, control);
-  const moved = carrier && carrier.x > startX + 20;
-  checks.push(['human steering moves the carrier', Boolean(moved)]);
-  world.state.ball.owner = 4;
-  control.shoot = true;
-  world.step(STEP, control);
-  checks.push(['shoot input releases the ball', world.state.ball.owner === -1]);
+  const first = playDemo(seed);
+  const second = playDemo(seed);
+  const goals = first.world.score[0] + first.world.score[1];
 
-  const passed = checks.every(([, ok]) => ok);
-  const detail = checks.map(([name, ok]) => `${ok ? 'PASS' : 'FAIL'} ${name}`).join('; ')
-    + ` | demo match seed 7: YOU ${a.score[0]} — ${a.score[1]} CPU (${a.result})`;
-  window.__testResult = { passed, detail };
-  document.title = passed ? 'TEST PASS' : 'TEST FAIL';
-  const status = document.getElementById('status');
-  if (status) status.textContent = detail;
-  return passed;
+  check('match reaches full time', first.world.phase === 'fulltime', `phase=${first.world.phase} after ${first.steps} steps`);
+  check('goals are scored', goals > 0, `final score ${first.world.score[0]}-${first.world.score[1]}`);
+  check('match length is sane', first.world.time >= MATCH_SECONDS - 0.01, `time=${first.world.time.toFixed(2)}s`);
+  check(
+    'deterministic replay agrees exactly',
+    serializeWorld(first.world) === serializeWorld(second.world),
+    'serialised final states compared',
+  );
+  check('scorers are recorded', first.world.scorers.length === goals, `${first.world.scorers.length} scorers for ${goals} goals`);
+
+  // Human control: steer the ball carrier right, then shoot.
+  const human = createWorld(seed, { demo: false });
+  human.phase = 'play';
+  human.phaseT = 0;
+  const steered = human.players[human.humanTeam * 5 + human.controlled];
+  const startX = steered.x;
+  const startOwner = human.ball.owner;
+  const hadBall = startOwner === steered;
+  for (let i = 0; i < 30; i++) {
+    stepWorld(human, { mx: 1, my: 0, sprint: false, shoot: false, pass: false, switchPlayer: false });
+  }
+  check('human input moves the steered player', steered.x > startX + 20, `x ${startX.toFixed(1)} -> ${steered.x.toFixed(1)}`);
+  check('steered player starts with the ball', hadBall, `owner=${startOwner ? startOwner.name : 'none'}`);
+  // Put the ball back at the steered player's feet: the move above may
+  // have ended in a tackle, and this check is about shooting, not luck.
+  human.ball.owner = steered;
+  human.ball.lastTouch = steered;
+  human.ball.receiver = null;
+  human.ball.shot = false;
+  human.ball.vx = 0;
+  human.ball.vy = 0;
+  stepWorld(human, { mx: 0, my: 0, sprint: false, shoot: true, pass: false, switchPlayer: false });
+  const ballSpeed = Math.hypot(human.ball.vx, human.ball.vy);
+  check('shooting releases the ball', human.ball.owner === null && ballSpeed > 300, `owner=${human.ball.owner ? 'kept' : 'none'} speed=${ballSpeed.toFixed(0)}`);
+
+  const passed = checks.filter((c) => c.pass).length;
+  return {
+    pass: checks.every((c) => c.pass),
+    seed,
+    checks,
+    summary: `${passed}/${checks.length} checks passed`,
+    score: `${first.world.score[0]}-${first.world.score[1]}`,
+  };
 }

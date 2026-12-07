@@ -1,77 +1,74 @@
-// Every tuning number and colour in one place. The playfield is a fixed 1280x720 logical area;
-// the renderer scales it to the window, so no rule below depends on the screen size.
+// Neon Strikers — every tunable number of the match lives here, so the
+// simulation, the renderer and the tests all agree on one set of facts.
 
-export const FIELD = { width: 1280, height: 720 };
-
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
 export const STEP = 1 / 60;
+export const STEPS_PER_SECOND = 60;
 
-/** The pitch rectangle inside the stadium, in logical pixels. */
-export const PITCH = { x: 70, y: 108, width: 1140, height: 572 };
+// The pitch, in world units. Goals sit on the left and right edges.
+export const PITCH_W = 1050;
+export const PITCH_H = 680;
+export const GOAL_HALF = 70;
+export const GOAL_DEPTH = 26;
 
-/** Goal mouth height and the depth of the net box behind each goal line. */
-export const GOAL = { mouth: 168, depth: 30 };
-
-/** Real seconds for a full 90-minute match clock. */
+// A full 90-minute match is squeezed into this many real seconds.
 export const MATCH_SECONDS = 150;
+export const MATCH_MINUTES = 90;
 
-/** Seconds the kickoff stance and the goal celebration hold before play resumes. */
-export const KICKOFF_SECONDS = 1.1;
-export const CELEBRATE_SECONDS = 2.6;
+// Sizes and speeds.
+export const PLAYER_R = 14;
+export const BALL_R = 7;
+export const WALK_SPEED = 172;
+export const SPRINT_SPEED = 238;
+export const DRIBBLE_SPEED = 152;
+export const KEEPER_SPEED = 205;
+export const KEEPER_DIVE_SPEED = 150;
+export const SHOT_SPEED = 790;
+export const PASS_SPEED = 540;
+export const BALL_FRICTION = 0.988;
+export const CAPTURE_DIST = 24;
+export const CAPTURE_MAX_SPEED = 430;
+export const TACKLE_DIST = 26;
+export const TACKLE_CHANCE = 0.022;
+export const TACKLE_COOLDOWN = 45;
+export const SHOOT_RANGE = 335;
+export const SHOOT_CHANCE = 0.05;
+export const PASS_CHANCE = 0.06;
+export const PRESSURE_DIST = 46;
+export const KEEPER_PARRY_DIST = 28;
+export const KEEPER_REACT_DIST = 80;
 
-export const PLAYER = {
-  radius: 13,
-  speed: 252,
-  sprint: 1.32,
-  aiSpeed: 238,
-  gkSpeed: 305,
-  reach: 17,
-  tackleRange: 20,
-  tackleChance: 0.06,
-  tackleCooldown: 0.8,
+// Phase lengths, in seconds.
+export const KICKOFF_WAIT = 1.0;
+export const CELEBRATION = 2.6;
+
+// The two teams. Home attacks the right-hand goal.
+export const HOME = {
+  name: 'Cyan Comets',
+  short: 'CYAN',
+  color: '#22d3ee',
+  dark: '#0e7490',
+  names: ['Ash', 'Kai', 'Milo', 'Juno', 'Rex'],
 };
 
-export const BALL = {
-  radius: 8,
-  friction: 0.55, // share of velocity kept per second while rolling free
-  passSpeed: 560,
-  shootSpeed: 800,
-  clearSpeed: 660,
-  maxSpeed: 920,
+export const AWAY = {
+  name: 'Magenta Meteors',
+  short: 'MAGENTA',
+  color: '#ff2e88',
+  dark: '#9d174d',
+  names: ['Vex', 'Nova', 'Zed', 'Ivy', 'Onyx'],
 };
 
-export const TEAM_YOU = 0;
-export const TEAM_CPU = 1;
+export const ROLES = ['GK', 'DF', 'DF', 'FW', 'FW'];
 
-export const YOU_NAMES = ['Nova', 'Kaito', 'Rex', 'Milo', 'Zed'];
-export const CPU_NAMES = ['Vex', 'Orin', 'Drago', 'Pax', 'Rune'];
-export const YOU_NUMBERS = [1, 4, 5, 8, 9];
-export const CPU_NUMBERS = [1, 3, 6, 10, 11];
+// Kickoff formation, home side (away mirrors it across the centre line).
+export const HOME_SPOTS = [
+  { x: 46, y: 340 },
+  { x: 292, y: 192 },
+  { x: 292, y: 488 },
+  { x: 604, y: 232 },
+  { x: 604, y: 448 },
+];
 
-export const PALETTE = {
-  backdrop: '#070a12',
-  standDark: '#0d1322',
-  standLight: '#1a2742',
-  board: '#0e1626',
-  boardText: '#ffd94d',
-  grassA: '#2f9e4f',
-  grassB: '#268741',
-  line: 'rgba(255,255,255,0.92)',
-  you: '#19c2d8',
-  youDark: '#0b7e95',
-  cpu: '#ef4456',
-  cpuDark: '#9e1f30',
-  gkYou: '#ffd94d',
-  gkCpu: '#b388ff',
-  skin: '#f2c79b',
-  ball: '#ffffff',
-  panel: 'rgba(9,15,27,0.88)',
-  text: '#f4f7fb',
-  muted: '#9fb0c3',
-  gold: '#ffd94d',
-};
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** Where the last result is kept between visits (this browser only). */
-export const BEST_KEY = 'neon-strikers.last';
+// Crowd and board dressing.
+export const CROWD_SEED = 20261207;
+export const BOARD_WORDS = ['NEON STRIKERS', 'MAKE.FUN', 'CYAN COMETS', 'MAGENTA METEORS', 'SOLANA', 'GOLDEN GOAL'];

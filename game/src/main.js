@@ -1,115 +1,95 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between title, play, paused and full-time screens.
-//
-// ?seed=N fixes the match's randomness. ?shot=start|play|goal|end (with &seed=N) stages that
-// scene instead of running the loop, paints it twice and sets window.__shotReady for a
-// screenshot. ?test=1 runs the engine self-test (see selftest.js) and reports on the title.
+// Neon Strikers — the loop: fixed-step simulation, input, sound, drawing.
+// Query parameters: ?test=1 runs the self-test, ?shot=<scene>&seed=1
+// stages one screenshot scene, ?demo=1 lets the AI steer both teams.
+
 import { STEP } from './config.js';
-import { createRandom } from './random.js';
-import {
-  createWorld, EVENT_FULLTIME, EVENT_GOAL_CPU, EVENT_GOAL_YOU, EVENT_KICK, EVENT_WHISTLE,
-} from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createWorld, stepWorld, IDLE_INPUT } from './world.js';
+import { drawWorld } from './render.js';
+import { createInput } from './input.js';
+import { createAudio } from './audio.js';
 import { stageShot } from './shots.js';
 import { runSelfTest } from './selftest.js';
-import { sfxGoal, sfxKick, sfxWhistle } from './audio.js';
-
-const MAX_FRAME = 0.25;
-
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+const ctx = canvas.getContext('2d');
+const params = new URLSearchParams(window.location.search);
+const seedParam = Number.parseInt(params.get('seed') || '1', 10);
+const seed = Number.isFinite(seedParam) ? seedParam : 1;
+const view = { w: canvas.width, h: canvas.height };
+const audio = createAudio();
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
+function playEvents(world) {
+  for (const e of world.events) {
+    if (e.type === 'kick') audio.kick(e.power ?? 1);
+    else if (e.type === 'whistle') audio.whistle(e.long === true);
+    else if (e.type === 'goal') audio.goal();
   }
-  requestAnimationFrame(paint);
+  world.events.length = 0;
 }
 
-function runGame() {
+if (params.get('test') === '1') {
+  const result = runSelfTest(seed);
+  window.__testResult = result;
+  document.title = result.pass ? 'SELFTEST PASS' : 'SELFTEST FAIL';
+  ctx.fillStyle = '#04060f';
+  ctx.fillRect(0, 0, view.w, view.h);
+  ctx.fillStyle = result.pass ? '#a3e635' : '#f87171';
+  ctx.font = '800 44px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(result.pass ? 'SELFTEST PASS' : 'SELFTEST FAIL', view.w / 2, 90);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '600 19px system-ui, sans-serif';
+  result.checks.forEach((c, i) => {
+    ctx.fillText(`${c.pass ? 'PASS' : 'FAIL'}  ${c.name} — ${c.detail}`, view.w / 2, 150 + i * 32);
+  });
+} else if (params.get('shot')) {
+  const world = stageShot(params.get('shot'), seed);
+  drawWorld(ctx, world, view);
+  window.__shotReady = true;
+  document.title = 'READY';
+} else {
+  const demo = params.get('demo') === '1';
+  const startSeed = params.get('seed') ? seed : Math.floor(Math.random() * 1000000);
+  const world = createWorld(startSeed, { demo });
   const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let accumulator = 0;
+  let paused = false;
   let last = performance.now();
-
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startMatch() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce('Kick off. You are the cyan team, attacking right.');
-  }
+  let acc = 0;
 
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+    const elapsed = Math.min(0.25, (now - last) / 1000);
     last = now;
-    const control = input.control();
-    if (control.actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startMatch();
-    else if (control.actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (control.actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-    if (screen === SCREEN_PLAY) {
-      while (accumulator >= STEP) {
-        const events = world.step(STEP, control);
-        accumulator -= STEP;
-        if (events & EVENT_KICK) sfxKick();
-        if (events & (EVENT_GOAL_YOU | EVENT_GOAL_CPU)) sfxGoal();
-        if (events & EVENT_WHISTLE) sfxWhistle(1);
-        if (events & EVENT_FULLTIME) {
-          screen = SCREEN_OVER;
-          sfxWhistle(3);
-          const s = world.state;
-          announce(`Full time. You ${s.score[0]}, CPU ${s.score[1]}. ${s.result}.`);
-          break;
-        }
-        // One-shot inputs apply to the first step of the frame only.
-        control.shoot = false; control.pass = false; control.switch = false;
+    const frameInput = input.read();
+    if (frameInput.pause) paused = !paused;
+    if (world.phase === 'title') {
+      if (frameInput.anyKey) {
+        world.phase = 'kickoff';
+        world.phaseT = 0;
       }
-    } else if (screen === SCREEN_TITLE) {
-      // The title sits over a live demo match.
-      while (accumulator >= STEP) {
-        world.step(STEP, { active: false });
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
+      drawWorld(ctx, world, view);
+      return;
     }
-    renderer.draw(world.state, screen);
+    if (paused) {
+      drawWorld(ctx, world, view);
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.6)';
+      ctx.fillRect(0, 0, view.w, view.h);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 54px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('PAUSED', view.w / 2, view.h / 2);
+      return;
+    }
+    acc += elapsed;
+    let n = 0;
+    while (acc >= STEP && n < 5) {
+      stepWorld(world, frameInput.mx || frameInput.my || frameInput.shoot || frameInput.pass || frameInput.switchPlayer ? frameInput : IDLE_INPUT);
+      acc -= STEP;
+      n += 1;
+    }
+    if (n === 5) acc = 0;
+    playEvents(world);
+    drawWorld(ctx, world, view);
   }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
-
-  announce('Neon Strikers. Press Enter or tap to kick off.');
   requestAnimationFrame(frame);
 }
-
-if (params.get('test') === '1') runSelfTest();
-else if (shot) runShot(shot);
-else runGame();
